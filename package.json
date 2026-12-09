@@ -1,1 +1,12 @@
-{ "name": "chess-replay", "version": "1.0.0", "type": "module", "scripts": { "test": "node --test" } }
+{
+  "name": "chess-studio",
+  "version": "2.0.0",
+  "description": "Review, analyze and play chess in the browser: rules engine with perft-verified move generation, Stockfish analysis with a game report, and two-player or computer play.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test",
+    "serve": "python3 -m http.server 8080"
+  },
+  "license": "GPL-3.0"
+}

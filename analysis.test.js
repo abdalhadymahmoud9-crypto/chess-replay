@@ -27,3 +27,22 @@ test("not brilliant: sacrifice but not near-top", () => assert.equal(isBrilliant
 test("not brilliant: sacrifice leaves mover worse", () => assert.equal(isBrilliant({ loss: 0, isTop: true, sac: 900, evBefore: cp(0), evAfter: cp(300) }), false));
 test("not brilliant: already crushing (+8) before", () => assert.equal(isBrilliant({ loss: 0, isTop: true, sac: 900, evBefore: cp(800), evAfter: cp(-700) }), false));
 test("forced-mate sacrifice that is the engine's top move counts", () => assert.equal(isBrilliant({ loss: 0, isTop: true, sac: 900, evBefore: { mate: 2 }, evAfter: { mate: -1 } }), true));
+
+import { winPct, moveAccuracy, report } from "./analysis.js";
+test("accuracy: a move that keeps the evaluation scores near 100, a blunder scores low", () => {
+  assert.ok(moveAccuracy({ cp: 20 }, { cp: -20 }) > 95);
+  assert.ok(moveAccuracy({ cp: 0 }, { cp: 800 }) < 40);
+  assert.equal(Math.round(winPct(0)), 50);
+  assert.ok(winPct(400) > 80 && winPct(-400) < 20);
+});
+test("report: per side accuracy and label counts, plus loss by phase", () => {
+  const ev = [{ cp: 0 }, { cp: 10 }, { cp: 20 }, { cp: 30 }];
+  const labels = [null, { key: "top", loss: 0 }, { key: "blun", loss: 300 }, { key: "top", loss: 5 }];
+  const r = report(ev, labels);
+  assert.equal(r.w.n, 2);
+  assert.equal(r.b.n, 1);
+  assert.equal(r.b.counts.blun, 1);
+  assert.ok(r.w.accuracy > r.b.accuracy);
+  assert.equal(r.phases.opening.n, 3);
+  assert.equal(r.phases.end.n, 0);
+});
