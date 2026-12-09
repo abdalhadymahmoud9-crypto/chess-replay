@@ -91,7 +91,13 @@ function render() {
     bar.title = e ? "Engine evaluation (White's view)" : "Material count only. Press Analyze for the engine score.";
   }
   document.querySelectorAll("#moves button").forEach((b) => b.classList.toggle("cur", Number(b.dataset.ply) === ply));
-  const c = $("#moves .cur"); if (c) c.scrollIntoView({ block: "nearest" });
+  { const c = $("#moves .cur"), box = $("#moves");
+    if (c && box) {
+      // Scroll the move list itself, never the page: on a phone the board sits above
+      // this panel, and scrollIntoView on the page pushed it off screen mid-game.
+      const cr = c.getBoundingClientRect(), br = box.getBoundingClientRect();
+      if (cr.top < br.top || cr.bottom > br.bottom) box.scrollTop += cr.top - br.top - (br.height - cr.height) / 2;
+    } }
   $("#counter").textContent = `${ply} / ${game.sans.length}`;
   $("#status").textContent = status();
   liveEval();
@@ -313,6 +319,13 @@ async function setMode(m) {
   mode = m; busy = false;
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
   $("#nav").hidden = false; $("#playbar").hidden = m === "review"; $("#cpuopts").hidden = m !== "cpu";
+  document.body.classList.toggle("playing", m !== "review");
+  // On a phone the play area is pinned under the header; bring it to the top once
+  // when a game mode starts so the board and the move controls are both on screen.
+  if (m !== "review" && window.innerWidth <= 600) {
+    const col = document.querySelector(".layout > section");
+    if (col) window.scrollTo({ top: col.getBoundingClientRect().top + window.scrollY, behavior: "auto" });
+  }
   const el = $("#engbox"); delete el.dataset.lock;
   if (m === "review") { load(OPERA); return; }
   if (m === "cpu" && !SF.isLoaded()) {
