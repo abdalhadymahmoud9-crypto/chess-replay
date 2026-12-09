@@ -1,7 +1,7 @@
-import { replay, name, sq, legalMoves, apply, toSAN, toUCI, toFEN, fromFEN, START_FEN, gameStatus } from "./engine.js";
+import { replay, name, legalMoves, apply, toSAN, toUCI, toFEN, fromFEN, START_FEN, gameStatus, toPGN } from "./engine.js";
 import { OPERA } from "./sample.js";
 import { svg } from "./pieces.js";
-import { value, moveLoss, label, show, clamp, swingOf, explainAr, sacrificeCp, isBrilliant } from "./analysis.js";
+import { value, moveLoss, label, show, clamp, swingOf, explainAr, sacrificeCp, isBrilliant, report } from "./analysis.js";
 import * as SF from "./sf.js";
 
 const $ = (s) => document.querySelector(s);
@@ -9,15 +9,25 @@ const NOTES = "chess-replay-notes-v1", GAMES = "chess-games-v1";
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k)) || {}; } catch { return {}; } };
 let notes = read(NOTES);
 let mode = "review", game, ply = 0, key = "", sel = null, flipped = false, pending = null, busy = false;
-let evals = null; // analysis of the current game, or null
+let evals = null; // { ev, best, labels } for the loaded game, or null
+let cancelRequested = false;
 const DEPTH = 12, DEEP = 18;
 
 const hash = (s) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) | 0; return String(h); };
-const fresh = () => ({ headers: {}, positions: [{ state: fromFEN(START_FEN), move: null }], sans: [] });
-function setGame(g) { game = g; key = hash(game.sans.join(" ")); ply = 0; sel = null; evals = null; $("#why").textContent = ""; }
+const fresh = () => ({ headers: {}, positions: [{ state: fromFEN(START_FEN), move: null }], sans: [], comments: [""] });
+function setGame(g) { game = g; key = hash(game.sans.join(" ")); ply = 0; sel = null; evals = null; $("#why").textContent = ""; renderReport(); }
 function load(text) {
-  try { setGame(replay(text)); $("#pgn-err").textContent = ""; const h = game.headers; $("#sub").textContent = h.White && h.Black ? `${h.White} vs ${h.Black}` : "Loaded game"; ply = 0; buildMoves(); render(); }
-  catch (e) { $("#pgn-err").textContent = e.message; }
+  try {
+    setGame(replay(text));
+    $("#pgn-err").textContent = "";
+    const h = game.headers;
+    $("#sub").textContent = h.White && h.Black ? `${h.White} vs ${h.Black}` : "Loaded game";
+    ply = 0; buildMoves(); render();
+    return true;
+  } catch (e) {
+    $("#pgn-err").textContent = e.message;
+    return false;
+  }
 }
 const cur = () => game.positions[ply].state;
 function status() {
@@ -51,12 +61,12 @@ function render() {
   const dests = sel !== null ? legal.filter((m) => m.from === sel).map((m) => m.to) : [];
   let html = "";
   const BADGE = { brill: ["!!", "Brilliant"], great: ["!", "Great"], top: ["\u2605", "Best"], exc: ["\u2713", "Excellent"], good: ["\u2713", "Good"], inacc: ["?!", "Inaccuracy"], mist: ["?", "Mistake"], blun: ["??", "Blunder"], mate: ["#", "Checkmate"] };
-  const cur = evals && ply > 0 && move ? evals.labels[ply] : null, bd = cur && BADGE[cur.key];
+  const curLb = evals && ply > 0 && move ? evals.labels[ply] : null, bd = curLb && BADGE[curLb.key];
   for (let k = 0; k < 64; k++) {
     const i = flipped ? 63 - k : k, p = state.board[i], light = (Math.floor(i / 8) + i) % 2 === 0;
     const cls = ["sq", light ? "l" : "d", move && (i === move.from || i === move.to) ? "hl" : "", i === sel ? "sel" : "", dests.includes(i) ? (p ? "cap" : "dot") : ""].join(" ");
     const col = k % 8 === 0 ? `<b class="r">${8 - Math.floor(i / 8)}</b>` : "", fl = k >= 56 ? `<b class="f">${name(i)[0]}</b>` : "";
-    html += `<button class="${cls}" data-sq="${i}" aria-label="${name(i)}${p ? " " + p : ""}${bd && move && i === move.to ? ", " + bd[1] + " move" : ""}">${col}${fl}${p ? svg(p) : ""}${bd && move && i === move.to ? `<span class="badge bg-${cur.key}" aria-hidden="true">${bd[0]}</span>` : ""}</button>`;
+    html += `<button class="${cls}" data-sq="${i}" aria-label="${name(i)}${p ? " " + p : ""}${bd && move && i === move.to ? ", " + bd[1] + " move" : ""}">${col}${fl}${p ? svg(p) : ""}${bd && move && i === move.to ? `<span class="badge bg-${curLb.key}" aria-hidden="true">${bd[0]}</span>` : ""}</button>`;
   }
   $("#board").innerHTML = html;
   { // evaluation bar: White's share of the bar from the engine score at this position (only after Analyze)
@@ -87,9 +97,13 @@ function render() {
   liveEval();
   $("#note-label").textContent = ply ? `Note for move ${Math.ceil(ply / 2)}${ply % 2 ? "" : "..."} ${game.sans[ply - 1]}` : "Start position";
   $("#note").disabled = !ply; $("#note").value = ply ? (notes[key] || {})[ply] || "" : "";
-  engbox(); why();
+  engbox(); why(); drawGraph();
 }
-const go = (n) => { ply = Math.max(0, Math.min(game.sans.length, n)); sel = null; render(); };
+const go = (n) => { ply = Math.max(0, Math.min(game.sans.length, n)); sel = null; render(); announce(); };
+function announce() {
+  const el = $("#live"); if (!el) return;
+  el.textContent = ply ? `Move ${Math.ceil(ply / 2)}${ply % 2 ? "." : "..."} ${game.sans[ply - 1]}. ${status()}` : `Start position. ${status()}`;
+}
 
 // ---- engine panel ----
 function engbox() {
@@ -98,20 +112,26 @@ function engbox() {
   if (mode === "cpu" && !SF.isLoaded()) return; // the download prompt is shown by setMode
   el.innerHTML = `<button id="an" ${busy || game.sans.length < 1 ? "disabled" : ""}>${evals ? "Analyze again" : "Analyze game"}${SF.isLoaded() ? "" : ` (downloads Stockfish, ${SF.sizeText()})`}</button><p class="mute small">Stockfish 19 lite, depth ${DEPTH} (suspected errors re-checked at depth ${DEEP}). Labels are a rough guide from the engine's score, not a verdict.</p>`;
 }
-async function ensure(btnText) {
+async function ensure() {
   if (SF.isLoaded()) return true;
   const el = $("#engbox"); el.dataset.lock = "1";
   el.innerHTML = `<p>Loading engine, ${SF.sizeText()}…</p>`;
   try { await SF.load(); delete el.dataset.lock; return true; }
   catch (e) { delete el.dataset.lock; el.innerHTML = `<p class="err">${e.message}</p><button id="retry">Try again</button>`; return false; }
 }
+function progress(text) {
+  const el = $("#engbox");
+  el.innerHTML = `<p>${text}</p><button id="cancel" class="ghost">Cancel</button>`;
+}
 async function analyze() {
-  if (busy) return; busy = true;
+  if (busy) return; busy = true; cancelRequested = false;
   if (!(await ensure())) { busy = false; return; }
   const n = game.positions.length, ev = new Array(n), best = new Array(n);
   const el = $("#engbox"); el.dataset.lock = "1";
+  const done = () => { busy = false; delete el.dataset.lock; };
   for (let i = 0; i < n; i++) {
-    el.innerHTML = `<p>Analyzing ${i + 1} / ${n}…</p>`;
+    if (cancelRequested) { done(); engbox(); toast("Analysis cancelled"); return; }
+    progress(`Analyzing ${i + 1} / ${n}…`);
     const st = game.positions[i].state, legal = legalMoves(st);
     if (!legal.length) { ev[i] = gameStatus(game.positions.slice(0, i + 1)).reason === "Checkmate" ? { mate: 0, depth: 0 } : { cp: 0, depth: 0 }; best[i] = null; continue; }
     const r = await SF.search(toFEN(st), { depth: DEPTH }); ev[i] = r; best[i] = r.best;
@@ -135,13 +155,17 @@ async function analyze() {
   labels.forEach((l, i) => { if (l && l.loss >= 80) { redo.add(i - 1); redo.add(i); } });
   let k = 0;
   for (const j of [...redo].sort((x, y) => x - y)) {
-    el.innerHTML = `<p>Re-checking suspected errors deeper ${++k} / ${redo.size}…</p>`;
+    if (cancelRequested) break;
+    progress(`Re-checking suspected errors deeper ${++k} / ${redo.size}…`);
     const st = game.positions[j].state;
     if (!legalMoves(st).length) continue;
     const r = await SF.search(toFEN(st), { depth: DEEP }); ev[j] = r; best[j] = r.best;
   }
+  if (cancelRequested) { done(); engbox(); toast("Analysis cancelled"); return; }
   if (redo.size) labels = mk();
-  evals = { ev, best, labels }; busy = false; delete el.dataset.lock; buildMoves(); render();
+  evals = { ev, best, labels };
+  done(); buildMoves(); render(); renderReport();
+  toast("Analysis done");
 }
 function why() {
   const el = $("#why");
@@ -150,15 +174,81 @@ function why() {
   let alt = "";
   if (bu && !lb.key.match(/top|great|brill|mate/)) { const bm = legalMoves(prev).find((m) => toUCI(m) === bu); if (bm) alt = ` The engine preferred <b>${toSAN(prev, bm)}</b> here.`; }
   const sc = e.mate === 0 ? "Checkmate" : show(e, game.positions[ply].state.turn);
-  let ex = "";
-  if (!lb.key.match(/mate/) || true) {
-    const st = game.positions[ply].state, mv = game.positions[ply].move;
-    const bm = bu && legalMoves(prev).find((m) => toUCI(m) === bu), rb = evals.best[ply], rm = rb && legalMoves(st).find((m) => toUCI(m) === rb);
-    const capOf = (state, m) => (m && state.board[m.to] ? state.board[m.to] : "");
-    ex = `<p dir="rtl" lang="ar" class="ar">${explainAr({ lb, loss: lb.loss, swing: lb.swing || 0, sacCp: lb.sac || 0, evBefore: evals.ev[ply - 1], evAfter: e, bestSan: bm && !lb.key.match(/top|great|brill|mate/) ? toSAN(prev, bm) : "", replySan: rm && !lb.key.match(/top|great|brill|mate|exc|good/) ? toSAN(st, rm) : "", replyCaptures: capOf(st, rm), moveCaptures: capOf(prev, mv) })}</p>`;
-  }
+  const st = game.positions[ply].state, mv = game.positions[ply].move;
+  const bm = bu && legalMoves(prev).find((m) => toUCI(m) === bu), rb = evals.best[ply], rm = rb && legalMoves(st).find((m) => toUCI(m) === rb);
+  const capOf = (state, m) => (m && state.board[m.to] ? state.board[m.to] : "");
+  const ex = `<p dir="rtl" lang="ar" class="ar">${explainAr({ lb, loss: lb.loss, swing: lb.swing || 0, sacCp: lb.sac || 0, evBefore: evals.ev[ply - 1], evAfter: e, bestSan: bm && !lb.key.match(/top|great|brill|mate/) ? toSAN(prev, bm) : "", replySan: rm && !lb.key.match(/top|great|brill|mate|exc|good/) ? toSAN(st, rm) : "", replyCaptures: capOf(st, rm), moveCaptures: capOf(prev, mv) })}</p>`;
   el.innerHTML = ex + `<p><span class="tag t-${lb.key}">${lb.text}</span> ${game.sans[ply - 1]}. Evaluation after the move: <b>${sc}</b> (White's view${e.depth ? `, depth ${e.depth}` : ""}).${alt}${lb.key === "top" || lb.key === "great" || lb.key === "brill" || lb.key === "mate" ? "" : ` Estimated loss about ${(lb.loss / 100).toFixed(2)} pawns.`}</p>`;
 }
+
+// ---- game report: accuracy per side, mistakes, and the evaluation graph ----
+function renderReport() {
+  const card = $("#reportcard"), box = $("#report");
+  if (!card || !box) return;
+  if (!evals || game.sans.length < 2) { card.hidden = true; return; }
+  const r = report(evals.ev, evals.labels);
+  const nm = { w: game.headers.White || "White", b: game.headers.Black || "Black" };
+  const row = (k) => {
+    const d = r[k], c = d.counts;
+    const acc = d.accuracy === null ? "-" : d.accuracy.toFixed(1) + "%";
+    return `<div class="rep-side rep-${k}"><div class="rep-head"><span class="rep-dot"></span><strong>${nm[k]}</strong><b>${acc}</b></div>
+      <div class="rep-nums"><span>Avg loss ${d.cpl === null ? "-" : (d.cpl / 100).toFixed(2)}</span><span>Blunders ${c.blun || 0}</span><span>Mistakes ${c.mist || 0}</span><span>Inaccuracies ${c.inacc || 0}</span></div>
+      <div class="rep-pills">${["brill", "great", "top", "exc", "good"].map((x) => c[x] ? `<i class="t-${x}">${c[x]} ${label(0, false, false).text && { brill: "Brilliant", great: "Great", top: "Best", exc: "Excellent", good: "Good" }[x]}</i>` : "").join("")}</div></div>`;
+  };
+  const ph = r.phases;
+  const phase = (k, t) => (ph[k].n ? `<span><b>${t}</b> ${(ph[k].cpl / 100).toFixed(2)}</span>` : "");
+  box.innerHTML = row("w") + row("b") + `<p class="rep-phase">Average loss by phase (pawns): ${phase("opening", "Opening")}${phase("middle", "Middlegame")}${phase("end", "Endgame")}</p>`;
+  card.hidden = false;
+  drawGraph();
+}
+function drawGraph() {
+  const c = $("#graph"); if (!c) return;
+  const on = !!(evals && evals.ev.length > 1);
+  c.hidden = !on;
+  if (!on) return;
+  const dpr = window.devicePixelRatio || 1, w = c.clientWidth || 340, h = 120;
+  c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+  const ctx = c.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const n = evals.ev.length - 1, pad = 4;
+  const yOf = (cp) => h / 2 - (h / 2 - pad) * (2 / (1 + Math.exp(-cp / 300)) - 1);
+  const xOf = (i) => (n ? (i / n) * (w - 2 * pad) + pad : pad);
+  const pts = evals.ev.map((e, i) => {
+    const cp = e.mate !== undefined ? (e.mate === 0 ? 0 : Math.sign(e.mate) * 1500) : clamp(e.cp);
+    const white = (i % 2 === 0 ? 1 : -1) * cp; // ev[i] is from the side to move; odd indexes are Black to move
+    return [xOf(i), yOf(white)];
+  });
+  // area between the curve and the middle line, white on top
+  ctx.beginPath(); ctx.moveTo(pts[0][0], h / 2);
+  for (const [x, y] of pts) ctx.lineTo(x, y);
+  ctx.lineTo(pts.at(-1)[0], h / 2); ctx.closePath();
+  ctx.fillStyle = "rgba(241,243,246,.85)"; ctx.fill();
+  ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+  for (const [x, y] of pts) ctx.lineTo(x, y);
+  ctx.strokeStyle = "rgba(240,176,74,.9)"; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2);
+  ctx.strokeStyle = "rgba(147,161,186,.5)"; ctx.lineWidth = 1; ctx.stroke();
+  // mark the moves that lost the most
+  evals.labels.forEach((lb, i) => {
+    if (!lb || !(lb.key === "blun" || lb.key === "mist")) return;
+    const [x, y] = pts[i];
+    ctx.beginPath(); ctx.arc(x, y, 2.6, 0, Math.PI * 2);
+    ctx.fillStyle = lb.key === "blun" ? "#d1403a" : "#e0792f"; ctx.fill();
+  });
+  // current move
+  if (ply > 0) {
+    const [x] = pts[ply];
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h);
+    ctx.strokeStyle = "rgba(240,176,74,.55)"; ctx.lineWidth = 1; ctx.stroke();
+  }
+  c.dataset.n = String(n);
+}
+$("#graph")?.addEventListener("click", (e) => {
+  const c = $("#graph"), n = Number(c.dataset.n || 0); if (!n) return;
+  const r = c.getBoundingClientRect(), x = e.clientX - r.left;
+  go(Math.round(((x - 4) / Math.max(1, r.width - 8)) * n));
+});
 
 // ---- play ----
 function startPlay() {
@@ -168,8 +258,8 @@ function startPlay() {
 const human = () => $("#side").value;
 function canMove() { return mode !== "review" && ply === game.sans.length && !gameStatus(game.positions).over && !(mode === "cpu" && cur().turn !== human()) && !busy; }
 function play(m) {
-  const st = cur(); game.sans.push(toSAN(st, m)); game.positions.push({ state: apply(st, m), move: m });
-  evals = null; ply = game.sans.length; sel = null; key = hash(game.sans.join(" ")); buildMoves(); render();
+  const st = cur(); game.sans.push(toSAN(st, m)); game.positions.push({ state: apply(st, m), move: m }); game.comments.push("");
+  evals = null; ply = game.sans.length; sel = null; key = hash(game.sans.join(" ")); buildMoves(); render(); announce();
   if (mode === "cpu" && !gameStatus(game.positions).over && cur().turn !== human()) cpuMove();
 }
 async function cpuMove() {
@@ -179,22 +269,44 @@ async function cpuMove() {
   const m = legalMoves(cur()).find((x) => toUCI(x) === r.best);
   if (m && mode === "cpu") play(m);
 }
-$("#board").onclick = (e) => {
+function tryMove(from, to) {
+  const ms = legalMoves(cur()).filter((m) => m.from === from && m.to === to);
+  if (ms.length > 1) { pending = ms; sel = from; promo(); return true; }
+  if (ms.length === 1) { play(ms[0]); return true; }
+  return false;
+}
+// Click to select, click again to move. Pointer drag does the same thing: the piece stays
+// selected while the finger moves and the square under the pointer at release gets the move.
+let dragFrom = null, dragAt = 0;
+$("#board").addEventListener("pointerdown", (e) => {
+  if (!canMove()) return;
+  const b = e.target.closest("[data-sq]"); if (!b) return;
+  const i = Number(b.dataset.sq), st = cur(), p = st.board[i];
+  if (p && (p === p.toUpperCase()) === (st.turn === "w")) { sel = i; dragFrom = i; render(); }
+});
+document.addEventListener("pointerup", (e) => {
+  if (dragFrom === null) return;
+  const from = dragFrom; dragFrom = null;
+  const el = document.elementFromPoint(e.clientX, e.clientY)?.closest?.("[data-sq]");
+  if (!el) { render(); return; }
+  const to = Number(el.dataset.sq);
+  if (to === from) { render(); return; } // a tap, not a drag: the click handler decides
+  dragAt = Date.now();                     // a real drag: ignore the click that follows
+  if (!tryMove(from, to)) render();
+});
+$("#board").addEventListener("click", (e) => {
+  if (Date.now() - dragAt < 250) return; // the pointer handlers already dealt with this
   const b = e.target.closest("[data-sq]"); if (!b || !canMove()) return;
   const i = Number(b.dataset.sq), st = cur(), p = st.board[i];
   const mine = p && (p === p.toUpperCase()) === (st.turn === "w");
-  if (sel !== null) {
-    const ms = legalMoves(st).filter((m) => m.from === sel && m.to === i);
-    if (ms.length > 1) { pending = ms; return promo(); }
-    if (ms.length === 1) return play(ms[0]);
-  }
+  if (sel !== null && sel !== i && tryMove(sel, i)) return;
   sel = mine ? i : null; render();
-};
+});
 function promo() {
   const el = $("#promo"), white = cur().turn === "w"; el.hidden = false;
   el.innerHTML = "<span>Promote to</span>" + ["Q", "R", "B", "N"].map((t) => `<button data-p="${t}" aria-label="${t}">${svg(white ? t : t.toLowerCase())}</button>`).join("");
 }
-$("#promo").onclick = (e) => { const b = e.target.closest("[data-p]"); if (!b) return; const m = pending.find((x) => x.promo === b.dataset.p); $("#promo").hidden = true; pending = null; play(m); };
+$("#promo").addEventListener("click", (e) => { const b = e.target.closest("[data-p]"); if (!b) return; const m = pending.find((x) => x.promo === b.dataset.p); $("#promo").hidden = true; pending = null; play(m); });
 
 // ---- modes and wiring ----
 async function setMode(m) {
@@ -212,6 +324,7 @@ async function setMode(m) {
 document.addEventListener("click", async (e) => {
   const t = e.target.closest("button"); if (!t) return;
   if (t.id === "an") analyze();
+  if (t.id === "cancel") { cancelRequested = true; t.disabled = true; t.textContent = "Cancelling…"; }
   if (t.id === "retry") { if (mode === "cpu") { if (await ensure()) startPlay(); } else analyze(); }
   if (t.id === "dl") { if (await ensure()) { $("#engbox").innerHTML = ""; startPlay(); } }
   if (t.dataset.mode) setMode(t.dataset.mode);
@@ -222,17 +335,20 @@ $("#moves").onclick = (e) => { if (e.target.dataset.ply) go(Number(e.target.data
 $("#flip").onclick = () => { flipped = !flipped; render(); };
 $("#newgame").onclick = () => { if (mode === "cpu" && !SF.isLoaded()) return; startPlay(); };
 $("#side").onchange = () => { flipped = human() === "b"; if (SF.isLoaded()) startPlay(); };
-$("#level").onchange = () => {};
 $("#undo").onclick = () => {
   if (busy) return; const n = mode === "cpu" ? 2 : 1;
-  for (let k = 0; k < n && game.sans.length; k++) { game.sans.pop(); game.positions.pop(); }
-  if (mode === "cpu" && game.sans.length === 0 && human() === "b") { /* computer opens again */ ply = 0; evals = null; buildMoves(); render(); cpuMove(); return; }
-  ply = game.sans.length; evals = null; sel = null; buildMoves(); render();
+  for (let k = 0; k < n && game.sans.length; k++) { game.sans.pop(); game.positions.pop(); game.comments.pop(); }
+  if (mode === "cpu" && game.sans.length === 0 && human() === "b") { ply = 0; evals = null; buildMoves(); render(); cpuMove(); return; }
+  ply = game.sans.length; evals = null; sel = null; buildMoves(); render(); renderReport();
 };
 document.addEventListener("keydown", (e) => {
   if (/TEXTAREA|SELECT|INPUT/.test(e.target.tagName)) return;
-  if (e.key === "ArrowRight") go(ply + 1); else if (e.key === "ArrowLeft") go(ply - 1);
-  else if (e.key === "Home") go(0); else if (e.key === "End") go(game.sans.length);
+  if (e.key === "ArrowRight") { e.preventDefault(); go(ply + 1); }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); go(ply - 1); }
+  else if (e.key === "Home") go(0);
+  else if (e.key === "End") go(game.sans.length);
+  else if (e.key === "f" || e.key === "F") { flipped = !flipped; render(); }
+  else if (e.key === "Escape") { $("#promo").hidden = true; pending = null; sel = null; render(); }
 });
 $("#note").oninput = (e) => {
   notes[key] = notes[key] || {};
@@ -240,29 +356,61 @@ $("#note").oninput = (e) => {
   localStorage.setItem(NOTES, JSON.stringify(notes)); $("#saved").textContent = "Saved";
 };
 function pgnOf() {
-  const h = game.headers, r = gameStatus(game.positions).result || "*";
-  let mv = ""; game.sans.forEach((s, i) => { mv += (i % 2 ? "" : `${i / 2 + 1}. `) + s + " "; });
-  return `[Event "${h.Event || "Casual game"}"]\n[White "${h.White || "White"}"]\n[Black "${h.Black || "Black"}"]\n[Result "${r}"]\n\n${mv}${r}`;
+  const r = gameStatus(game.positions).result || game.headers.Result || "*";
+  const comments = game.sans.map((_, i) => (notes[key] || {})[i + 1] || "");
+  return toPGN({ headers: game.headers, sans: game.sans, comments: [""].concat(comments), result: r });
 }
 function games() {
   const g = read(GAMES), ids = Object.keys(g).filter((id) => g[id] && g[id].title);
   $("#games").innerHTML = ids.length ? "<h2>Saved games</h2>" + ids.map((id) => `<div class="g"><button data-gid="${id}" class="ghost">${g[id].title}</button><button data-del="${id}" class="ghost" aria-label="Delete">✕</button></div>`).join("") : "";
 }
-$("#load").onclick = () => { if ($("#pgn").value.trim()) { setMode("review").then?.(); load($("#pgn").value); } };
+$("#load").onclick = () => { if ($("#pgn").value.trim()) { setMode("review"); load($("#pgn").value); } };
 $("#sample").onclick = () => { $("#pgn").value = ""; setMode("review"); };
 $("#save").onclick = () => {
   if (!game.sans.length) return; const g = read(GAMES), id = "g" + hash(game.sans.join(" "));
   g[id] = { title: `${game.headers.White || "White"} vs ${game.headers.Black || "Black"} (${game.sans.length} moves)`, pgn: pgnOf() };
-  localStorage.setItem(GAMES, JSON.stringify(g)); games();
+  localStorage.setItem(GAMES, JSON.stringify(g)); games(); toast("Game saved");
 };
 $("#games").onclick = (e) => {
   const g = read(GAMES);
-  if (e.target.dataset.gid) { mode = "review"; setMode("review"); load(g[e.target.dataset.gid].pgn); }
+  if (e.target.dataset.gid) { setMode("review"); load(g[e.target.dataset.gid].pgn); }
   if (e.target.dataset.del) { delete g[e.target.dataset.del]; localStorage.setItem(GAMES, JSON.stringify(g)); games(); }
 };
-window.__chess = { get game() { return game; } };
-games(); setMode("review");
-
+// ---- copy, download and share ----
+function toast(text) {
+  const el = $("#toast"); if (!el) return;
+  el.textContent = text; el.classList.add("on");
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 1800);
+}
+async function copy(text, okText) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
+    else { const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
+    toast(okText);
+  } catch { toast("Could not copy"); }
+}
+$("#copy-pgn").onclick = () => copy(pgnOf(), "PGN copied");
+$("#copy-fen").onclick = () => copy(toFEN(cur()), "FEN copied");
+$("#download").onclick = () => {
+  const blob = new Blob([pgnOf()], { type: "application/x-chess-pgn" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${(game.headers.White || "white").replace(/\s+/g, "-")}-${(game.headers.Black || "black").replace(/\s+/g, "-")}.pgn`;
+  a.click(); URL.revokeObjectURL(a.href); toast("PGN downloaded");
+};
+$("#share").onclick = () => {
+  const b64 = btoa(String.fromCharCode(...new TextEncoder().encode(pgnOf())));
+  const url = `${location.origin}${location.pathname}#pgn=${b64}`;
+  copy(url, "Share link copied");
+};
+function fromHash() {
+  const m = /#pgn=([^&]+)/.exec(location.hash || "");
+  if (!m) return false;
+  try {
+    const bytes = Uint8Array.from(atob(decodeURIComponent(m[1])), (c) => c.charCodeAt(0));
+    return load(new TextDecoder().decode(bytes));
+  } catch { return false; }
+}
 $("#evalmode").addEventListener("click", async (e) => {
   if (!e.target.closest("#liveToggle")) return;
   if (live.on) { live.on = false; live.token++; render(); return; }
@@ -270,3 +418,9 @@ $("#evalmode").addEventListener("click", async (e) => {
   try { await SF.load(); live.on = true; } catch (err) { b.textContent = err.message; return; }
   render();
 });
+window.addEventListener("hashchange", () => { if (fromHash()) { mode = "review"; document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.mode === "review")); } });
+window.addEventListener("resize", drawGraph);
+
+window.__chess = { get game() { return game; }, get evals() { return evals; }, get ply() { return ply; }, go, load, setMode, analyze, pgnOf, toFEN, cur, report: () => (evals ? report(evals.ev, evals.labels) : null) };
+games();
+if (!fromHash()) setMode("review");

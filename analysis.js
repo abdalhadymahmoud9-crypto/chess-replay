@@ -82,3 +82,36 @@ export function explainAr(info) {
   if (lb.key === "top" || lb.key === "exc" || lb.key === "good" || lb.key === "great") p.push(`التقييم بعدها ${after}.`);
   return p.join(" ");
 }
+
+// ---- accuracy and the game report ----
+// Win probability for the side to move, from a score in centipawns (the curve Lichess publishes).
+export const winPct = (cp) => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamp(cp))) - 1);
+// Accuracy of one move, 0-100: the drop in the mover's win probability decides it.
+export function moveAccuracy(before, after) {
+  const drop = Math.max(0, winPct(clamp(value(before))) - winPct(-clamp(value(after))));
+  return Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * drop) - 3.1669));
+}
+const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+// Per side: accuracy, average centipawn loss, how many of each label, and the loss by game phase.
+// ev[i] is the score at position i from the side to move there; labels[i] describes move i (1..n).
+export function report(ev, labels) {
+  const side = { w: { acc: [], cpl: [], counts: {}, n: 0 }, b: { acc: [], cpl: [], counts: {}, n: 0 } };
+  const phase = { opening: [], middle: [], end: [] };
+  for (let i = 1; i < ev.length; i++) {
+    const lb = labels[i];
+    if (!lb) continue;
+    const s = i % 2 === 1 ? "w" : "b", d = side[s];
+    d.n++;
+    d.counts[lb.key] = (d.counts[lb.key] || 0) + 1;
+    d.cpl.push(lb.loss);
+    d.acc.push(moveAccuracy(ev[i - 1], ev[i]));
+    phase[i <= 20 ? "opening" : i <= 60 ? "middle" : "end"].push(lb.loss);
+  }
+  const out = {};
+  for (const k of ["w", "b"]) {
+    out[k] = { n: side[k].n, accuracy: avg(side[k].acc), cpl: avg(side[k].cpl), counts: side[k].counts };
+  }
+  out.phases = {};
+  for (const k of Object.keys(phase)) out.phases[k] = { n: phase[k].length, cpl: avg(phase[k]) };
+  return out;
+}
