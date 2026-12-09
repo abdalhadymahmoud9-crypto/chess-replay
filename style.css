@@ -91,12 +91,21 @@ summary{cursor:pointer;color:var(--acc);min-height:48px;display:flex;align-items
 footer{margin-top:30px;color:var(--mute);font-size:.8rem}footer a{color:var(--acc)}
 @media(max-width:900px){.layout{grid-template-columns:1fr}}
 /* Phone play: the board and the move controls stay on screen while the analysis,
-   report, moves and notes panels scroll underneath it. */
+   report, moves and notes panels scroll underneath them. The play column is taken
+   out of the flow with position:fixed rather than position:sticky: a sticky grid
+   item only has its own row to move inside, and iOS Safari does not keep it pinned.
+   JS writes the column height into --playh so the panels start below it. */
 @media(max-width:600px){
-  body.playing .layout>section:first-child{position:sticky;top:0;z-index:7;background:var(--bg);padding-top:4px;padding-bottom:8px;margin:0;box-shadow:0 10px 24px rgba(0,0,0,.5)}
+  body.playing .layout{display:block;padding-top:var(--playh,0px)}
+  body.playing .layout>section:first-child{position:fixed;left:0;right:0;top:0;z-index:30;background:var(--bg);border-bottom:1px solid var(--line);padding:6px 10px 8px;margin:0;box-shadow:0 12px 28px rgba(0,0,0,.55)}
+  body.playing #boardwrap{width:min(100%,calc(100vh - 268px));margin-inline:auto;max-width:100%}
   body.playing #evalmode{display:none}
-  body.playing .side{display:flex;flex-direction:column;gap:12px}
+  body.playing #status{margin-bottom:6px}
+  body.playing .side{display:flex;flex-direction:column;gap:12px;margin-top:14px}
   body.playing .side>.card:nth-of-type(3){order:-1}
+}
+@supports (height:100dvh){
+  @media(max-width:600px){ body.playing #boardwrap{width:min(100%,calc(100dvh - 268px))} }
 }
 @media(max-width:600px){
   main{padding:14px 0 40px}

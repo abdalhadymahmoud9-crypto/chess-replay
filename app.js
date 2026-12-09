@@ -55,6 +55,16 @@ function liveEval() {
     if (my === live.token && live.on && mode !== "review" && toFEN(game.positions[ply].state) === fen) render();
   }).catch(() => {});
 }
+// Phones: keep the board and the move controls on screen for the whole game by
+// taking the play column out of the flow and telling the page how tall it is.
+function pinPlayArea() {
+  const col = document.querySelector(".layout > section");
+  if (!col) return;
+  const on = document.body.classList.contains("playing") && window.innerWidth <= 600;
+  if (!on) { document.documentElement.style.removeProperty("--playh"); return; }
+  document.documentElement.style.setProperty("--playh", Math.ceil(col.getBoundingClientRect().height) + "px");
+}
+
 function render() {
   const { state, move } = game.positions[ply];
   const legal = mode !== "review" && ply === game.sans.length ? legalMoves(state) : [];
@@ -104,6 +114,7 @@ function render() {
   $("#note-label").textContent = ply ? `Note for move ${Math.ceil(ply / 2)}${ply % 2 ? "" : "..."} ${game.sans[ply - 1]}` : "Start position";
   $("#note").disabled = !ply; $("#note").value = ply ? (notes[key] || {})[ply] || "" : "";
   engbox(); why(); drawGraph();
+  pinPlayArea();
 }
 const go = (n) => { ply = Math.max(0, Math.min(game.sans.length, n)); sel = null; render(); announce(); };
 function announce() {
@@ -320,12 +331,8 @@ async function setMode(m) {
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
   $("#nav").hidden = false; $("#playbar").hidden = m === "review"; $("#cpuopts").hidden = m !== "cpu";
   document.body.classList.toggle("playing", m !== "review");
-  // On a phone the play area is pinned under the header; bring it to the top once
-  // when a game mode starts so the board and the move controls are both on screen.
-  if (m !== "review" && window.innerWidth <= 600) {
-    const col = document.querySelector(".layout > section");
-    if (col) window.scrollTo({ top: col.getBoundingClientRect().top + window.scrollY, behavior: "auto" });
-  }
+  pinPlayArea();
+  if (m !== "review" && window.innerWidth <= 600) window.scrollTo(0, 0);
   const el = $("#engbox"); delete el.dataset.lock;
   if (m === "review") { load(OPERA); return; }
   if (m === "cpu" && !SF.isLoaded()) {
@@ -433,6 +440,8 @@ $("#evalmode").addEventListener("click", async (e) => {
 });
 window.addEventListener("hashchange", () => { if (fromHash()) { mode = "review"; document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.mode === "review")); } });
 window.addEventListener("resize", drawGraph);
+window.addEventListener("resize", pinPlayArea);
+window.addEventListener("orientationchange", pinPlayArea);
 
 window.__chess = { get game() { return game; }, get evals() { return evals; }, get ply() { return ply; }, go, load, setMode, analyze, pgnOf, toFEN, cur, report: () => (evals ? report(evals.ev, evals.labels) : null) };
 games();
