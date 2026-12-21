@@ -150,23 +150,56 @@ export async function loadPlayer(raw) {
   }
 }
 
-// ---------- the engine pass, same method as the studio's Analyze ----------
-async function enginePass(pgn, onProgress) {
+// ---------- the engine pass ----------
+// Two phases on purpose. The scan gives every position a short, fixed time budget, so the
+// report (accuracy, graph, biggest mistakes) is on screen in seconds instead of minutes;
+// then only the worst three positions are re-searched deeper and the report is rewritten.
+// Time, not depth, bounds each search: a slow phone and a fast laptop then finish together.
+const FAST_MS = 110, DEEP_MS = 700, DEEP_COUNT = 3;
+let pool = null;
+// The engines are started once and kept: a second game reuses them instead of downloading
+// and verifying the wasm again.
+async function engines() {
+  const want = Math.min(SF.poolSize(), 3);
+  if (pool && pool.length === want && pool.every((e) => e.isLoaded)) return pool;
+  pool = Array.from({ length: want }, () => SF.createEngine());
+  await Promise.all(pool.map((e) => e.load()));
+  return pool;
+}
+// Contiguous slices, one per engine: each engine walks its own stretch of the game, so its
+// transposition table stays warm instead of being reset every other move.
+function slice(list, k) {
+  const out = Array.from({ length: k }, () => []);
+  list.forEach((v, i) => out[Math.floor((i * k) / Math.max(1, list.length))].push(v));
+  return out.filter((a) => a.length);
+}
+async function enginePass(pgn, { onProgress, onPhase } = {}) {
   const rep = replay(pgn);
   const n = rep.positions.length;
   if (n < 2) throw new Error(t("load.err"));
   const ev = new Array(n), best = new Array(n);
+  const fastMs = n > 80 ? 90 : 120;
+  const todo = [];
   for (let i = 0; i < n; i++) {
-    if (stopFlag) throw new Error("stopped");
-    onProgress(t("eng.analyzing", { i: i + 1, n }), (i + 1) / n);
-    const st = rep.positions[i].state, legal = legalMoves(st);
-    if (!legal.length) {
-      const mate = gameStatus(rep.positions.slice(0, i + 1)).reason === "Checkmate";
-      ev[i] = mate ? { mate: 0, depth: 0 } : { cp: 0, depth: 0 }; best[i] = null; continue;
-    }
-    const r = await SF.search(toFEN(st), { depth: DEPTH });
-    ev[i] = r; best[i] = r.best;
+    const legal = legalMoves(rep.positions[i].state);
+    if (legal.length) { todo.push(i); continue; }
+    const mate = gameStatus(rep.positions.slice(0, i + 1)).reason === "Checkmate";
+    ev[i] = mate ? { mate: 0, depth: 0 } : { cp: 0, depth: 0 };
+    best[i] = null;
   }
+  onProgress(t("eng.loading", { size: SF.sizeShort() }), 0.02);
+  const workers = await engines();
+  let done = 0;
+  const chunks = slice(todo, workers.length);
+  await Promise.all(chunks.map((chunk, k) => (async () => {
+    for (const i of chunk) {
+      if (stopFlag) throw new Error("stopped");
+      const r = await workers[k].search(toFEN(rep.positions[i].state), { movetime: i < 12 ? Math.round(fastMs / 2) : fastMs, fresh: false });
+      ev[i] = r; best[i] = r.best;
+      done++;
+      onProgress(t("eng.analyzing", { i: done, n: todo.length }), 0.72 * (done / Math.max(1, todo.length)));
+    }
+  })()));
   const mk = () => {
     const labels = [];
     for (let i = 1; i < n; i++) {
@@ -182,24 +215,23 @@ async function enginePass(pgn, onProgress) {
     return labels;
   };
   let labels = mk();
-  // A shallow search can misjudge a position: re-search everything behind a suspected
-  // error (loss of 0.80+) deeper, then relabel. Same rule as the studio's review.
-  // Only the worst 24 positions get the deep pass. A long game with many errors would
-  // otherwise spend minutes at depth 18, which is a lot to ask of a phone.
+  if (onPhase) await onPhase({ rep, ev, best, labels, final: false });
+  // Deep pass: the three worst positions, and the move before each, get a longer search.
   const cand = [];
   labels.forEach((l, i) => { if (l && l.loss >= 80) cand.push({ i, loss: l.loss }); });
   cand.sort((a, b) => b.loss - a.loss);
   const redo = new Set();
-  for (const c of cand.slice(0, 24)) { redo.add(c.i - 1); redo.add(c.i); }
+  for (const c of cand.slice(0, DEEP_COUNT)) { redo.add(c.i - 1); redo.add(c.i); }
+  const deep = [...redo].filter((j) => legalMoves(rep.positions[j].state).length).sort((x, y) => x - y);
   let k = 0;
-  for (const j of [...redo].sort((x, y) => x - y)) {
-    if (stopFlag) throw new Error("stopped");
-    onProgress(t("eng.rechecking", { i: ++k, n: redo.size }), 0.9 + 0.1 * (k / Math.max(1, redo.size)));
-    const st = rep.positions[j].state;
-    if (!legalMoves(st).length) continue;
-    const r = await SF.search(toFEN(st), { depth: DEEP });
-    ev[j] = r; best[j] = r.best;
-  }
+  await Promise.all(slice(deep, workers.length).map((chunk, idx) => (async () => {
+    for (const j of chunk) {
+      if (stopFlag) break;
+      onProgress(t("eng.rechecking", { i: ++k, n: deep.length }), 0.72 + 0.28 * (k / Math.max(1, deep.length)));
+      const r = await workers[idx].search(toFEN(rep.positions[j].state), { movetime: DEEP_MS, fresh: false });
+      ev[j] = r; best[j] = r.best;
+    }
+  })()));
   if (redo.size) labels = mk();
   return { rep, ev, best, labels };
 }
@@ -290,9 +322,17 @@ async function runAnalysis(list) {
       if (stopFlag) break;
       const game = list[k];
       setMsg(`${t("coach.games.queue", { i: k + 1, n: list.length })} · ${t("coach.games.working", { name: game.opp })}`);
-      const a = await enginePass(game.pgn, (text, frac) => {
-        setMsg(`${t("coach.games.queue", { i: k + 1, n: list.length })} · ${text}`);
-        setBar((k + (frac || 0)) / list.length);
+      const a = await enginePass(game.pgn, {
+        onProgress: (text, frac) => {
+          setMsg(`${t("coach.games.queue", { i: k + 1, n: list.length })} · ${text}`);
+          setBar((k + (frac || 0)) / list.length);
+        },
+        // The scan is enough for a useful report: show it, then let the deep pass sharpen it.
+        onPhase: (partial) => {
+          saveRecord(summarise(game, partial));
+          renderGames(); renderProgress(); renderPuzzles();
+          setMsg(`${t("coach.games.queue", { i: k + 1, n: list.length })} · ${t("coach.games.refining")}`);
+        },
       });
       saveRecord(summarise(game, a));
       done++;

@@ -14,6 +14,8 @@ let mode = "review", game, ply = 0, key = "", sel = null, flipped = false, pendi
 let evals = null; // { ev, best, labels } for the loaded game, or null
 let cancelRequested = false;
 const DEPTH = 12, DEEP = 18;
+// Time budgets, not depth: the same analysis takes the same wall-clock on a phone as on a laptop.
+const FAST_MS = 150, DEEP_MS = 700, DEEP_MAX = 8;
 const REASON = { "Checkmate": "reason.checkmate", "Stalemate": "reason.stalemate", "Insufficient material": "reason.material", "Threefold repetition": "reason.repetition", "Fifty-move rule": "reason.fifty" };
 
 const hash = (s) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) | 0; return String(h); };
@@ -89,10 +91,10 @@ function render() {
     const bar = $("#evalbar"), e = mode === "review" ? (evals && evals.ev[ply]) : live.cache.get(toFEN(state));
     bar.classList.toggle("off", !e); bar.classList.toggle("flip", flipped);
     if (e) {
-      const t = state.turn, cp = e.mate !== undefined ? (e.mate === 0 ? (t === "w" ? -1 : 1) * 1500 : (t === "w" ? 1 : -1) * Math.sign(e.mate) * 1500) : (t === "w" ? 1 : -1) * Math.max(-1500, Math.min(1500, e.cp));
+      const turn = state.turn, cp = e.mate !== undefined ? (e.mate === 0 ? (turn === "w" ? -1 : 1) * 1500 : (turn === "w" ? 1 : -1) * Math.sign(e.mate) * 1500) : (turn === "w" ? 1 : -1) * Math.max(-1500, Math.min(1500, e.cp));
       $("#evalfill").style.height = (100 / (1 + Math.exp(-cp / 220))).toFixed(1) + "%";
-      $("#evaltxt").textContent = e.mate === 0 ? "#" : show(e, t).replace("White mates in ", "M").replace("Black mates in ", "-M").replace(/^\+/, "");
-      bar.dataset.score = show(e, t); bar.setAttribute("aria-label", t("eval.aria") + ": " + show(e, t));
+      $("#evaltxt").textContent = e.mate === 0 ? "#" : show(e, turn).replace("White mates in ", "M").replace("Black mates in ", "-M").replace(/^\+/, "");
+      bar.dataset.score = show(e, turn); bar.setAttribute("aria-label", t("eval.aria") + ": " + show(e, turn));
     } else { // not analyzed: show a plain material count (pawns), clearly not an engine score
       const V = { p: 1, n: 3, b: 3, r: 5, q: 9 }; let m = 0;
       for (const c of state.board) if (c) m += (c === c.toUpperCase() ? 1 : -1) * (V[c.toLowerCase()] || 0);
@@ -157,7 +159,7 @@ async function analyze() {
     progress(t("eng.analyzing", { i: i + 1, n }));
     const st = game.positions[i].state, legal = legalMoves(st);
     if (!legal.length) { ev[i] = gameStatus(game.positions.slice(0, i + 1)).reason === "Checkmate" ? { mate: 0, depth: 0 } : { cp: 0, depth: 0 }; best[i] = null; continue; }
-    const r = await SF.search(toFEN(st), { depth: DEPTH }); ev[i] = r; best[i] = r.best;
+    const r = await SF.search(toFEN(st), { movetime: FAST_MS, fresh: false }); ev[i] = r; best[i] = r.best;
   }
   const mk = () => {
     const labels = [];
@@ -174,15 +176,18 @@ async function analyze() {
   };
   let labels = mk();
   // A shallow search can misjudge a position (seen on the Opera Game). Re-search every position behind a suspected error (loss of 0.80+) deeper, then relabel.
+  const cand = [];
+  labels.forEach((l, i) => { if (l && l.loss >= 80) cand.push({ i, loss: l.loss }); });
+  cand.sort((a, b) => b.loss - a.loss);
   const redo = new Set();
-  labels.forEach((l, i) => { if (l && l.loss >= 80) { redo.add(i - 1); redo.add(i); } });
+  for (const c of cand.slice(0, DEEP_MAX)) { redo.add(c.i - 1); redo.add(c.i); }
   let k = 0;
   for (const j of [...redo].sort((x, y) => x - y)) {
     if (cancelRequested) break;
     progress(t("eng.rechecking", { i: ++k, n: redo.size }));
     const st = game.positions[j].state;
     if (!legalMoves(st).length) continue;
-    const r = await SF.search(toFEN(st), { depth: DEEP }); ev[j] = r; best[j] = r.best;
+    const r = await SF.search(toFEN(st), { movetime: DEEP_MS, fresh: false }); ev[j] = r; best[j] = r.best;
   }
   if (cancelRequested) { done(); engbox(); toast(t("eng.cancelled")); return; }
   if (redo.size) labels = mk();
@@ -362,12 +367,12 @@ async function setMode(m) {
   startPlay();
 }
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("button"); if (!t) return;
-  if (t.id === "an") analyze();
-  if (t.id === "cancel") { cancelRequested = true; t.disabled = true; t.textContent = t("eng.cancelling"); }
-  if (t.id === "retry") { if (mode === "cpu") { if (await ensure()) startPlay(); } else analyze(); }
-  if (t.id === "dl") { if (await ensure()) { $("#engbox").innerHTML = ""; startPlay(); } }
-  if (t.dataset.mode) setMode(t.dataset.mode);
+  const btn = e.target.closest("button"); if (!btn) return;
+  if (btn.id === "an") analyze();
+  if (btn.id === "cancel") { cancelRequested = true; btn.disabled = true; btn.textContent = t("eng.cancelling"); }
+  if (btn.id === "retry") { if (mode === "cpu") { if (await ensure()) startPlay(); } else analyze(); }
+  if (btn.id === "dl") { if (await ensure()) { $("#engbox").innerHTML = ""; startPlay(); } }
+  if (btn.dataset.mode) setMode(btn.dataset.mode);
 });
 $("#first").onclick = () => go(0); $("#prev").onclick = () => go(ply - 1);
 $("#next").onclick = () => go(ply + 1); $("#last").onclick = () => go(game.sans.length);
