@@ -128,6 +128,13 @@ export async function loadPlayer(raw) {
       try { localStorage.setItem(LS.user, username); } catch {}
       const inp = $("#coach-user"); if (inp) inp.value = username;
     }
+    // A closed account still answers the API, with its old games and a status like
+    // "closed:fair_play_violations". Say so instead of quietly coaching a dead account.
+    const status = String((p && p.status) || "").toLowerCase();
+    if (status.startsWith("closed")) {
+      player = null;
+      throw new Error(t("coach.err.closed"));
+    }
     player = p; stats = s;
     games = await recentGames(arch.archives || []);
     if (!games.length) throw new Error(t("coach.err.nogames"));
