@@ -78,3 +78,18 @@ appsync.js   optional Google sign-in sync (Firebase)
 Optional Google sign-in syncs notes and saved games across devices. There is no online multiplayer.
 
 Licence: GPL-3.0, see `LICENSE` and `NOTICE.md`. Built with AI assistance.
+
+
+## Coach: your own games, analyzed
+
+The **Coach** tab turns the studio into a coach built from the games you actually play.
+
+- **Your games.** Type a chess.com username; the site pulls the recent games from chess.com's public API. It asks chess.com directly first and falls back to this site's own cached `/api/chess` pass-through, because chess.com's bot filter answers some networks with a challenge page.
+- **One game, analyzed.** The same Stockfish search the review tab uses runs in the browser: accuracy for both sides, an evaluation graph, and the three biggest mistakes, each with the position before the move, the move played, the move the engine wanted, and what it cost.
+- **Puzzles from your mistakes.** Every mistake becomes a position to solve. The board accepts the engine's move, says so when it is not the best, and shows the solution after two tries.
+- **Progress report.** Accuracy and average loss across the games you analyzed, the openings you go wrong in most (sorted by average loss), and your repeating weaknesses: hanging pieces, missed captures and tactics, allowed mates, and opening/middlegame/endgame errors.
+- **Nothing is uploaded.** Games come from chess.com, the analysis runs locally, and the results stay in the browser's localStorage.
+
+The whole interface is Arabic (RTL) by default with an English toggle in the header. A service worker caches the app shell, the fonts and the engine file after the first visit, and serves chess.com answers from the cache when the network is down.
+
+## Licence and data

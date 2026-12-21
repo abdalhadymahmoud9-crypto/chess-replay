@@ -83,6 +83,33 @@ export function explainAr(info) {
   return p.join(" ");
 }
 
+
+// ---- the same explanation in English, from the same engine numbers ----
+const PIECE_EN = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" };
+const scoreEn = (s, sign) => {
+  if (s.mate !== undefined) { const m = s.mate * sign; return m === 0 ? "mate" : m > 0 ? `mate in ${Math.abs(m)} for you` : `mate in ${Math.abs(m)} against you`; }
+  const v = (s.cp * sign) / 100; return (v > 0 ? "+" : v < 0 ? "\u2212" : "") + Math.abs(v).toFixed(2);
+};
+export function explainEn(info) {
+  const { lb, loss, evBefore, evAfter, bestSan, replySan, replyCaptures, moveCaptures } = info;
+  const after = scoreEn(evAfter, -1), p = [];
+  const cap = moveCaptures ? ` and it takes a ${PIECE_EN[moveCaptures]}` : "";
+  if (lb.key === "mate") return "Checkmate. The game ends on this move.";
+  if (lb.key === "brill") p.push(`A brilliant move by our own simple rule: it gives up about ${(info.sacCp / 100).toFixed(0)} pawns of material if the opponent takes, and the engine still rates it best or close to it, with the score ${after}${cap}.`);
+  else if (lb.key === "great") p.push(`A great move: the engine's top choice${info.swing >= 150 ? `, and it uses the opponent's previous error (${(info.swing / 100).toFixed(1)} pawns swing)` : ""}${cap}.`);
+  else if (lb.key === "top") p.push(`The engine's best move${cap}.`);
+  else if (lb.key === "exc" || lb.key === "good") p.push(`${lb.key === "exc" ? "Excellent" : "Good"} move: it loses only about ${(loss / 100).toFixed(2)} pawns${cap}.`);
+  else {
+    p.push(`${lb.key === "blun" ? "Blunder" : "Mistake"}: from your point of view the score fell from ${scoreEn(evBefore, 1)} with best play to ${after} after your move, about ${(loss / 100).toFixed(2)} pawns${cap}.`);
+    if (evBefore.mate !== undefined && evBefore.mate > 0 && !(evAfter.mate !== undefined && -evAfter.mate > 0)) p.push("You had a forced mate and let it go.");
+    if (evAfter.mate !== undefined && evAfter.mate > 0) p.push("This move allows the opponent a forced mate.");
+    if (bestSan) p.push(`The engine preferred ${bestSan}.`);
+    if (replySan) p.push(`The opponent's strongest reply is ${replySan}${replyCaptures ? `, taking your ${PIECE_EN[replyCaptures]}` : ""}.`);
+  }
+  if (lb.key === "top" || lb.key === "exc" || lb.key === "good" || lb.key === "great") p.push(`Score after the move: ${after}.`);
+  return p.join(" ");
+}
+
 // ---- accuracy and the game report ----
 // Win probability for the side to move, from a score in centipawns (the curve Lichess publishes).
 export const winPct = (cp) => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamp(cp))) - 1);

@@ -26,3 +26,11 @@ Stockfish's licence text is in `LICENSE` (identical to `Copying.txt` in the npm 
 ## Other
 
 Piece artwork is original to this project. The sign-in and sync code uses the Firebase JavaScript SDK (Apache-2.0), loaded from gstatic.com.
+
+## chess.com games (Coach tab)
+
+The Coach reads a player's **public** games from the chess.com public API (`https://api.chess.com/pub`), which chess.com publishes for this purpose. It sends no account credentials and reads nothing private. When chess.com answers a browser with a bot-challenge page instead of JSON, the request goes through `api/chess.js`, a cached pass-through deployed with this site that asks with a descriptive User-Agent and only allows player, stats, archive and month-game paths. This project is not affiliated with chess.com.
+
+## Fonts
+
+IBM Plex Sans Arabic, SIL Open Font License 1.1, copyright IBM Corp. Self-hosted in `fonts/` (downloaded from Google Fonts) so the app works offline and loads no third-party CSS.
