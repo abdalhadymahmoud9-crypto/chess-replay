@@ -184,8 +184,13 @@ async function enginePass(pgn, onProgress) {
   let labels = mk();
   // A shallow search can misjudge a position: re-search everything behind a suspected
   // error (loss of 0.80+) deeper, then relabel. Same rule as the studio's review.
+  // Only the worst 24 positions get the deep pass. A long game with many errors would
+  // otherwise spend minutes at depth 18, which is a lot to ask of a phone.
+  const cand = [];
+  labels.forEach((l, i) => { if (l && l.loss >= 80) cand.push({ i, loss: l.loss }); });
+  cand.sort((a, b) => b.loss - a.loss);
   const redo = new Set();
-  labels.forEach((l, i) => { if (l && l.loss >= 80) { redo.add(i - 1); redo.add(i); } });
+  for (const c of cand.slice(0, 24)) { redo.add(c.i - 1); redo.add(c.i); }
   let k = 0;
   for (const j of [...redo].sort((x, y) => x - y)) {
     if (stopFlag) throw new Error("stopped");
