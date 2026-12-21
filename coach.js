@@ -119,6 +119,15 @@ export async function loadPlayer(raw) {
       api(`${API}/player/${username}/stats`).catch(() => null),
       api(`${API}/player/${username}/games/archives`),
     ]);
+    // chess.com answers a renamed account with the account it now belongs to, so take the
+    // canonical name from the reply: the games are matched to a side by that name, and a
+    // mismatch would put every game on the wrong side of the board.
+    const canonical = String((p && p.username) || username).toLowerCase();
+    if (canonical !== username) {
+      username = canonical;
+      try { localStorage.setItem(LS.user, username); } catch {}
+      const inp = $("#coach-user"); if (inp) inp.value = username;
+    }
     player = p; stats = s;
     games = await recentGames(arch.archives || []);
     if (!games.length) throw new Error(t("coach.err.nogames"));

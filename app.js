@@ -352,7 +352,7 @@ async function setMode(m) {
   $("#nav").hidden = false; $("#playbar").hidden = m === "review"; $("#cpuopts").hidden = m !== "cpu";
   document.body.classList.toggle("playing", m !== "review");
   pinPlayArea();
-  if (m !== "review" && m !== "coach" && window.innerWidth <= 600) window.scrollTo(0, 0);
+  window.scrollTo(0, 0); // a tab switch always starts at the top: on a phone the coach list is long, and keeping the scroll position landed people in the footer of the studio
   const el = $("#engbox"); delete el.dataset.lock;
   if (m === "review") { const pending = window.__loadPgn; window.__loadPgn = null; load(pending || OPERA); return; }
   if (m === "cpu" && !SF.isLoaded()) {

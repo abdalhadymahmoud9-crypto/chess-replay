@@ -1,7 +1,7 @@
 // Offline shell. The app is static and the engine file is immutable, so after the first
 // visit everything it needs is cached; chess.com answers are network-first with a cached
 // copy as the fallback, so a game list still opens on a dead connection.
-const V = "chess-studio-v1";
+const V = "chess-studio-v2";
 const SHELL = ["./", "./index.html", "./style.css", "./fonts/fonts.css", "./app.js", "./coach.js", "./i18n.js",
   "./engine.js", "./analysis.js", "./sf.js", "./pieces.js", "./sample.js", "./merge.js", "./appsync.js",
   "./manifest.webmanifest", "./icon.svg",
@@ -16,7 +16,9 @@ self.addEventListener("activate", (e) => {
 });
 async function stale(request) {
   const c = await caches.open(V);
-  const hit = await c.match(request, { ignoreSearch: true });
+  // No ignoreSearch: /api/chess?path=player/a and ?path=player/b are different answers.
+  // Ignoring the query string served the first player's data for every player after it.
+  const hit = await c.match(request);
   const net = fetch(request).then((r) => { if (r && r.ok) c.put(request, r.clone()); return r; }).catch(() => null);
   return hit || (await net) || Response.error();
 }
@@ -46,5 +48,6 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(req.url);
   if (url.hostname === "unpkg.com") { e.respondWith(cacheFirst(req)); return; }
   if (url.hostname === "api.chess.com") { e.respondWith(netFirst(req)); return; }
+  if (url.pathname.includes("/api/chess")) { e.respondWith(netFirst(req)); return; } // per-player answers, never served stale
   if (url.origin === self.location.origin) { e.respondWith(stale(req)); }
 });
