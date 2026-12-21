@@ -6,6 +6,7 @@ export const FILES = {
   wasm: { url: BASE + "stockfish-19-lite-single.wasm", size: 1845971, sha: "ee4f115bdb2d32cadf96cada104a05b5ec257d7ad6f57582190b49bc71f096de" },
 };
 export const TOTAL = FILES.js.size + FILES.wasm.size;
+export const sizeShort = () => `${(TOTAL / 1e6).toFixed(1)} MB`;
 export const sizeText = () => `${(TOTAL / 1e6).toFixed(2)} MB (${TOTAL.toLocaleString("en-US")} bytes)`;
 const hex = async (buf) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", buf))].map((b) => b.toString(16).padStart(2, "0")).join("");
 let worker = null, ready = null, listeners = new Set();
