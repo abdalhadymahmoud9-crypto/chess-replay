@@ -319,3 +319,39 @@ footer{margin-top:32px;color:var(--mute);font-size:.78rem;line-height:1.9}
   footer bdi,footer span{display:inline}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}html{scroll-behavior:auto}}
+
+/* ---------- house theme: ورق كريمي، حبر غامق، أحمر ---------- */
+:root{
+  --bg:#F7F4EE;--bg2:#FFFDF9;--card:#FFFDF9;--card2:#F4EFE5;
+  --line:#E4DCCD;--line2:#D9D0BF;
+  --ink:#16130F;--mute:#7C7466;
+  --acc:#C81E2B;--acc-ink:#ffffff;--acc2:#1F7A4D;
+  --hl:rgba(200,30,43,.26);--r:14px;
+}
+html{color-scheme:light}
+body{background:var(--bg)}
+h1,h2,h3{font-family:"Noto Kufi Arabic",var(--font);font-weight:700;letter-spacing:0}
+h1{font-size:clamp(1.4rem,3.6vw,1.9rem)}
+a{color:var(--acc)}
+.err{color:#B3243A}
+.m-mate{--c:#16130F}
+.m-exc,.m-good{--c:#1F7A4D}
+.m-great{--c:#2F6FB0}
+.m-best{--c:#2F6FB0}
+.m-inacc{--c:#B07414}
+.m-mist{--c:#C4650F}
+.m-blun{--c:#B3243A}
+.card,.panel{background:var(--card)}
+.logo{box-shadow:0 0 0 1px var(--line)}
+.logo i{background:#F7F4EE}
+.logo i:nth-child(2),.logo i:nth-child(3){background:#16130F}
+.logo i:nth-child(4){background:var(--acc)}
+#boardwrap{background:var(--card2);box-shadow:0 1px 0 rgba(22,19,15,.04)}
+#evalbar{background:#D9D0BF}
+#evalfill{background:#16130F}
+@media(max-width:430px){
+  #boardwrap{grid-template-columns:14px minmax(0,1fr);gap:6px;padding:8px;border-radius:14px}
+  header{gap:8px}
+  header .brand p{white-space:normal}
+  main{padding-left:12px;padding-right:12px}
+}
