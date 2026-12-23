@@ -27,10 +27,10 @@ export function initSync({ app, keys, authEl, statusEl }) {
   const typing = () => /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || "");
   const refresh = () => { // at most one automatic reload per 20s, so a page that rewrites its own data can never loop
     const last = Number(sessionStorage.getItem(`sync:${app}:reloaded`) || 0);
-    if (typing() || Date.now() - last < 20000) { status("Updated from another device. Reload to see it."); return; }
+    if (typing() || Date.now() - last < 20000) { status("فيه تحديث من جهاز تاني. اعمل تحديث للصفحة عشان تشوفه."); return; }
     sessionStorage.setItem(`sync:${app}:reloaded`, String(Date.now())); location.reload();
   };
-  const touched = (k) => { if (!applying && uid && keys.includes(k)) { clearTimeout(timer); status("Saving…"); timer = setTimeout(push, 700); } };
+  const touched = (k) => { if (!applying && uid && keys.includes(k)) { clearTimeout(timer); status("بيتحفظ…"); timer = setTimeout(push, 700); } };
   Storage.prototype.setItem = function (k, v) { nativeSet.call(this, k, v); if (this === localStorage) touched(k); };
   Storage.prototype.removeItem = function (k) { nativeRemove.call(this, k); if (this === localStorage) touched(k); };
 
@@ -47,12 +47,12 @@ export function initSync({ app, keys, authEl, statusEl }) {
       nativeSet.call(localStorage, BASE(u), JSON.stringify(merged));
       if (u !== uid) return;
       if (!same(merged, snap())) { apply(merged); refresh(); } // another device's records were merged in
-      status("Synced to your account.");
-    } catch (e) { status("Not synced: " + (e.code || e.message)); }
+      status("متزامن مع حسابك.");
+    } catch (e) { status("مش متزامن: " + (e.code || e.message)); }
   }
   function paint(user) {
     const copies = storedUids().length;
-    authEl.innerHTML = user ? `<span class="who">${esc(user.displayName || user.email || "Signed in")}</span> <button type="button" data-a="out">Sign out</button>` : `<button type="button" data-a="in">Sign in with Google</button>` + (copies ? ` <button type="button" data-a="rm" class="ghost">Remove offline copies (${copies})</button><small class="offnote">This device keeps a copy of account data for offline use until you remove it. It is not encrypted.</small>` : "");
+    authEl.innerHTML = user ? `<span class="who">${esc(user.displayName || user.email || "متصل")}</span> <button type="button" data-a="out">خروج</button>` : `<button type="button" data-a="in">سجّل بجوجل</button>` + (copies ? ` <button type="button" data-a="rm" class="ghost">امسح النسخ المحفوظة (${copies})</button><small class="offnote">الجهاز بيحتفظ بنسخة من بيانات حسابك للاستخدام أوفلاين لحد ما تمسحها، ومش مشفّرة.</small>` : "");
   }
   // Accounts that have a parked copy on this device (not the device-only bucket).
   function storedUids() {
@@ -69,7 +69,7 @@ export function initSync({ app, keys, authEl, statusEl }) {
       if (Object.keys(b).length && !same(b, base)) { kept++; continue; }
       [BUCKET(u), BASE(u), IMPORTED(u)].forEach((k) => nativeRemove.call(localStorage, k)); removed++;
     }
-    status(`Removed ${removed} offline cop${removed === 1 ? "y" : "ies"}.` + (kept ? ` Kept ${kept} with changes not yet synced: sign in to that account to sync them first.` : ""));
+    status(`اتمسحت ${removed} نسخة محفوظة.` + (kept ? ` سبت ${kept} فيها تغييرات لسه ماتزامنتش: ادخل على الحساب ده الأول عشان تتزامن.` : ""));
     paint(null);
   }
   function swapTo(id) { // park the live keys with whoever owned them, then load the new owner's keys
@@ -80,13 +80,13 @@ export function initSync({ app, keys, authEl, statusEl }) {
     apply(next); nativeSet.call(localStorage, ACTIVE, id); return true;
   }
   async function start() {
-    let m; try { m = await load(); } catch { status("Sync unavailable (offline?). Saved on this device only."); return; }
+    let m; try { m = await load(); } catch { status("المزامنة مش متاحة دلوقتي (مفيش نت؟). بياناتك محفوظة على الجهاز."); return; }
     m.auth.onAuthStateChanged(m.au, async (user) => {
       if (stop) { stop(); stop = null; } clearTimeout(timer);
       paint(user);
-      if (!user) { uid = null; nativeRemove.call(localStorage, FLAG); status("Saved on this device only. Sign in to sync."); if (swapTo("device")) location.reload(); return; }
+      if (!user) { uid = null; nativeRemove.call(localStorage, FLAG); status("بياناتك محفوظة على الجهاز. سجّل بجوجل لو عايز تتزامن."); if (swapTo("device")) location.reload(); return; }
       nativeSet.call(localStorage, FLAG, "1");
-      const changed = swapTo(user.uid); uid = user.uid; status("Syncing…");
+      const changed = swapTo(user.uid); uid = user.uid; status("بيتزامن…");
       const ref = m.fs.doc(m.db, "users", user.uid, "apps", app); let first = true;
       stop = m.fs.onSnapshot(ref, async (s) => {
         if (s.metadata.hasPendingWrites) return;
@@ -98,7 +98,7 @@ export function initSync({ app, keys, authEl, statusEl }) {
           const n = Object.keys(dev).length;
           if (n && !localStorage.getItem(IMPORTED(uid))) {
             nativeSet.call(localStorage, IMPORTED(uid), "1");
-            if (confirm(`Merge the saved data on this device into your account?\nYour account${s.exists() ? " already has data and keeps it" : " is empty"}; this device's items are added, nothing is overwritten. This device's copy stays as it is.`)) {
+            if (confirm(`أضم بيانات الجهاز ده لحسابك؟\n${s.exists() ? "حسابك فيه بيانات وهتفضل زي ما هي" : "حسابك فاضي"}، وهيتضاف اللي على الجهاز من غير ما حاجة تتمسح.`)) {
               const merged = mergeAll({}, { ...dev, ...snap() }, remote, keys); apply(merged);
               await push(); if (changed || !same(merged, remote)) refresh(); return;
             }
@@ -108,18 +108,18 @@ export function initSync({ app, keys, authEl, statusEl }) {
         nativeSet.call(localStorage, BASE(uid), JSON.stringify(remote));
         if (!same(merged, snap())) { apply(merged); if (!same(merged, remote)) await push(); refresh(); return; }
         if (!same(merged, remote)) { await push(); return; }
-        status(s.metadata.fromCache ? "Offline, showing saved copy." : "Synced to your account.");
-      }, (e) => status("Not synced: " + (e.code || e.message)));
+        status(s.metadata.fromCache ? "أوفلاين، بيعرض النسخة المحفوظة." : "متزامن مع حسابك.");
+      }, (e) => status("مش متزامن: " + (e.code || e.message)));
     });
   }
   authEl.addEventListener("click", async (e) => {
     const a = e.target.dataset && e.target.dataset.a; if (!a) return;
     if (a === "rm") { removeCopies(); return; }
     await start(); const m = await load();
-    if (a === "in") { try { await m.auth.signInWithPopup(m.au, new m.auth.GoogleAuthProvider()); } catch (err) { status("Sign-in failed: " + (err.code || err.message)); } }
+    if (a === "in") { try { await m.auth.signInWithPopup(m.au, new m.auth.GoogleAuthProvider()); } catch (err) { status("الدخول فشل: " + (err.code || err.message)); } }
     else await m.auth.signOut(m.au);
   });
-  paint(null); status("Saved on this device only. Sign in to sync.");
+  paint(null); status("بياناتك محفوظة على الجهاز. سجّل بجوجل لو عايز تتزامن.");
   if (localStorage.getItem(FLAG)) start();
   return { push };
 }
